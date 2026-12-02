@@ -155,6 +155,9 @@
   .call button:hover{ filter:brightness(1.06); }
   .call button:disabled{ opacity:.5; cursor:progress; }
   .call button:active{ transform:translateY(1px); }
+  /* shown only at a feedback pause */
+  .call .continue-btn{ background:transparent; color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+  .call button[hidden]{ display:none; }
   /* the earlier-requests pulldown */
   .call .hist-btn{
     background:transparent; color:var(--ink-soft); border:0; border-bottom:2px solid var(--ink);
@@ -301,6 +304,28 @@
   .lamp.declined{ color:var(--warn); border-color:color-mix(in srgb,var(--warn) 45%, var(--rule-strong)); }
   .lamp.declined::before{ background:var(--warn); }
   .lamp.idle{ color:var(--ink-faint); }
+  .lamp.overridden{ color:var(--ink-soft); border-color:var(--rule-strong); }
+  .lamp.overridden::before{ background:var(--ink-faint); }
+  /* a sentinel's alert, in the plan under the Menu Designer */
+  .stn.sentinel-stn{ --hue:var(--warn); }
+  .alert-cell .alert-note{
+    margin-top:8px; font-family:"Oswald","Arial Narrow",sans-serif; font-size:0.6875rem;
+    letter-spacing:.12em; text-transform:uppercase; color:var(--ink-soft);
+  }
+  .alert-cell.overridden .prose{ opacity:.55; }
+  .alert-cell.overridden .alert-note{ color:var(--ink); }
+  .alert-cell.resolved .alert-note{ color:var(--good); }
+  /* with several alerts open, each row gets its own Send / Override */
+  .alert-actions{ display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .alert-actions[hidden]{ display:none; }
+  .alert-actions button{
+    border:0; background:var(--accent); color:var(--accent-ink); cursor:pointer;
+    font-family:"Oswald","Arial Narrow",sans-serif; font-weight:600;
+    letter-spacing:.14em; text-transform:uppercase; font-size:0.625rem;
+    padding:8px 12px; border-radius:2px;
+  }
+  .alert-actions button.alt{ background:transparent; color:var(--accent); box-shadow:inset 0 0 0 2px var(--accent); }
+  .alert-actions button:hover{ filter:brightness(1.06); }
 
   .cell{
     padding:11px 12px; display:flex; flex-direction:column; gap:6px;
@@ -479,6 +504,7 @@
   .log-roll .row.decline .msg{ color:var(--warn); }
   .log-roll .row.you .who{ color:var(--st-menu); }
   .log-roll .row.err .msg{ color:var(--crit); }
+  .log-roll .row.ask .msg{ color:var(--accent); font-weight:600; }
 
   /* every OpenFloor event the floor manager processed: time / from / to / event */
   .ev-roll{
@@ -589,6 +615,9 @@
         <ul class="call-hist" id="callHist" role="listbox" aria-label="Earlier requests" hidden></ul>
       </div>
       <button type="submit" id="callBtn">Send</button>
+      <button type="button" class="continue-btn" id="continueBtn" hidden title="No feedback on that answer — move on now">Continue</button>
+      <button type="button" id="alertSendBtn" hidden title="Have the Menu Designer revise the menu to fix what the sentinel flagged">Send to Menu Designer</button>
+      <button type="button" class="continue-btn" id="alertOverrideBtn" hidden title="Ignore the sentinel's alert and keep the menu as it is">Override</button>
     </form>
 
     <form class="guest-add" id="guestForm" autocomplete="off">
@@ -814,6 +843,7 @@
   /* ---------- build the board ---------- */
   function buildBoard(){
     board.innerHTML = "";
+    (typeof guests !== "undefined" && guests || []).forEach(function(g){ g._board = null; });
     var frag = document.createDocumentFragment();
     frag.appendChild(el("div","corner","agent / day"));
     ["Mon","Tue","Wed","Thu","Fri"].forEach(function(d){ frag.appendChild(el("div","col-head",d)); });
@@ -1225,6 +1255,45 @@
   var AI_RECIPE_LEAD_RE = /^[^:]*:\s*(?:Replacement recipe\s*--\s*)?AI-generated recipe \(not from TheMealDB\)\s*--\s*/i;
   var REPLACEMENT_RE = /^\s*([^:\n]{1,64}):\s*Replacement recipe\b/i;
 
+  /* The Menu Designer's AI pictures, each with the menu line it illustrates
+     (its alt text) -- shown in a recipe popup when TheMealDB has no photo
+     of the dish. */
+  function menuPicturesFromHtml(html){
+    if (!html) return [];
+    try{
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      return Array.prototype.map.call(doc.querySelectorAll("img"), function(im){
+        return { src:im.getAttribute("src") || "", line:im.getAttribute("alt") || "" };
+      }).filter(function(p){ return p.src && p.line; });
+    }catch(e){ return []; }
+  }
+  /* The picture of the menu dish a recipe is for: most of the recipe name's
+     identifying words must be in the menu line's dish (before its first
+     comma). Null when no picture fits well enough. */
+  function menuPictureFor(name){
+    var a = _rcWords(name), best = null, bestScore = 0;
+    if (!a.length) return null;
+    (state.menuPictures || []).forEach(function(p){
+      var b = _rcWords(p.line.replace(RECIPE_LEAD_RE, "").split(",")[0]);
+      var shared = a.filter(function(w){ return b.indexOf(w) !== -1; }).length;
+      var score = shared / a.length;
+      if (score > bestScore){ best = p; bestScore = score; }
+    });
+    return bestScore >= 0.6 ? best : null;
+  }
+  /* Right under the popup's title. True if there was a picture to show. */
+  function insertMenuPicture(body, name){
+    var pic = menuPictureFor(name);
+    if (!pic) return false;
+    var title = body.querySelector(".rc-title");
+    var at = title ? title.nextSibling : body.firstChild;
+    var im = document.createElement("img");
+    im.className = "rc-img"; im.src = pic.src; im.alt = name;
+    body.insertBefore(im, at);
+    body.insertBefore(el("div","rc-meta","Picture: AI-generated by the Menu Designer (no TheMealDB photo)"), at);
+    return true;
+  }
+
   function openRecipe(name, recipeText, alreadyScaled){
     var m = ensureRecipeModal();
     m.overlay.classList.add("show");
@@ -1232,6 +1301,7 @@
     m.body.appendChild(el("div","rc-title", name));
     var text = (recipeText || "").trim();
     if (AI_RECIPE_RE.test(text)){
+      insertMenuPicture(m.body, name);
       renderAiRecipe(m.body, text, alreadyScaled);
       m.body.appendChild(replaceRecipeBtn(name));
       return;
@@ -1247,6 +1317,7 @@
     function tryNext(){
       if (idx >= terms.length){
         status.textContent = "No matching recipe found on TheMealDB for “" + name + "”.";
+        insertMenuPicture(m.body, name);
         var browse = document.createElement("a");
         browse.href = "https://www.themealdb.com/"; browse.target = "_blank"; browse.rel = "noopener";
         browse.className = "rc-src"; browse.textContent = "Browse TheMealDB →";
@@ -1266,6 +1337,7 @@
           for (var i = 0; i < meals.length; i++){ if (_rcMatches(name, meals[i].strMeal)){ meal = meals[i]; break; } }
           if (!meal){ tryNext(); return; }
           renderMeal(m.body, status, meal, "");
+          if (!meal.strMealThumb) insertMenuPicture(m.body, name);
           done();
         })
         .catch(function(){ tryNext(); });
@@ -1579,6 +1651,12 @@
 
     var days = s.perDay ? splitDays(text) : null;
     var imgs = (s.key === "menu") ? imagesFromHtml(html) : [];
+    if (s.key === "menu"){
+      /* a new menu replaces the pictures; a one-line aside without any
+         pictures leaves the menu's pictures alone */
+      var pics = menuPicturesFromHtml(html);
+      if (pics.length || days) state.menuPictures = pics;
+    }
 
     if (s.perDay && days){
       for (var i=0;i<5;i++){
@@ -1873,10 +1951,11 @@
      or turns it down; if granted, the sentinel explains the issue and the
      convener revokes its floor. */
   var SENTINELS = [
-    { url:"http://"+HOST+":8307/", title:"Allergy Sentinel", alertRe:/^Allergy alert/i,
+    /* kind: how the convener names the alert ("the allergy alert") */
+    { url:"http://"+HOST+":8307/", title:"Allergy Sentinel", alertRe:/^Allergy alert/i, kind:"allergy",
       blurb:"Watches every reply; speaks only to flag an allergen problem.",
       allClear:"No allergen problems spotted in this round." },
-    { url:"http://"+HOST+":8308/", title:"Recall Sentinel", alertRe:/^Food recall alert/i,
+    { url:"http://"+HOST+":8308/", title:"Recall Sentinel", alertRe:/^Food recall alert/i, kind:"food recall",
       blurb:"Watches every reply; speaks only when an ingredient is involved in an active FDA food recall.",
       allClear:"No active FDA recalls found for this round's ingredients." }
   ];
@@ -1963,8 +2042,14 @@
 
     var cell = el("div","cell empty"); g._cell = cell; row.appendChild(cell);
     g._row = row;
+    /* a sentinel's alert shows in the plan, under the Menu Designer, so the
+       sentinel itself gets no row until then -- nothing shows until it speaks up */
+    if (g.sentinel) row.hidden = true;
     guestList.appendChild(row);
-    guestsSec.hidden = false;
+    updateGuestsSection();
+  }
+  function updateGuestsSection(){
+    guestsSec.hidden = !guests.some(function(g){ return g._row && !g._row.hidden; });
   }
 
   /* invite + grantFloor, as two sends: with a convener present the floor
@@ -2016,7 +2101,7 @@
     }).then(function(){
       guests = guests.filter(function(x){ return x !== g; });
       if (g._row && g._row.parentNode) g._row.parentNode.removeChild(g._row);
-      guestsSec.hidden = guests.length === 0;
+      updateGuestsSection();
       logRow("Convener", "removed " + g.title);
     });
   }
@@ -2045,6 +2130,56 @@
     return box.textContent.trim() ? box : null;
   }
 
+  /* ---------- a sentinel's alert, in the plan ----------
+     A sentinel that speaks up gets a row in the plan right under the Menu
+     Designer (after any other sentinel's), holding its alert and what the
+     user decided: sent to the Menu Designer, overridden, or resolved by the
+     revised menu. The row goes when a new request starts a fresh plan. */
+  function sentinelBoardRow(g){
+    if (g._board) return g._board;
+    var menu = byKey("menu");
+    if (!menu._cells || !menu._cells.length) return null;
+    var anchor = menu._cells[menu._cells.length - 1];
+    guests.forEach(function(o){ if (o !== g && o._board) anchor = o._board.cell; });
+    var stn = el("div","stn sentinel-stn");
+    var head = el("div",""); head.appendChild(el("h3","",g.title));
+    head.appendChild(el("span","agent","sentinel"));
+    stn.appendChild(head);
+    var lamp = el("span","lamp declined","Alert"); stn.appendChild(lamp);
+    var cell = el("div","cell span alert-cell");
+    cell.style.gridColumn = "2 / -1";
+    board.insertBefore(stn, anchor.nextSibling);
+    board.insertBefore(cell, stn.nextSibling);
+    /* this alert's own Send / Override, shown while several are open
+       (showAlertButtons); the convener reads them like typed answers */
+    var actions = el("div","alert-actions"); actions.hidden = true;
+    var name = "the " + g.sentinel.kind + " alert";
+    var send = el("button","","Send to Menu Designer"); send.type = "button";
+    var over = el("button","alt","Override"); over.type = "button";
+    send.title = "Have the Menu Designer revise the menu for " + name;
+    over.title = "Ignore " + name + " and keep the menu as it is";
+    send.addEventListener("click", function(){ answerAlert("Send " + name + " to the Menu Designer"); });
+    over.addEventListener("click", function(){ answerAlert("Override " + name); });
+    actions.appendChild(send); actions.appendChild(over);
+    g._board = { stn:stn, cell:cell, lamp:lamp, actions:actions, sent:false };
+    return g._board;
+  }
+  function setSentinelBoardStatus(g, kind, label, note, cls){
+    var b = g._board; if (!b) return;
+    b.lamp.className = "lamp " + kind; b.lamp.textContent = label;
+    b.cell.classList.remove("overridden", "resolved");
+    if (cls) b.cell.classList.add(cls);
+    [].slice.call(b.cell.querySelectorAll(".alert-note")).forEach(function(n){ n.parentNode.removeChild(n); });
+    if (note) b.cell.appendChild(el("div","alert-note", note));
+  }
+  function removeSentinelBoardRows(){
+    guests.forEach(function(g){
+      if (!g._board) return;
+      [g._board.stn, g._board.cell].forEach(function(n){ if (n.parentNode) n.parentNode.removeChild(n); });
+      g._board = null;
+    });
+  }
+
   function renderGuest(g, text, html){
     /* agents prefix replies with who they're answering ("<our uri>: ...") */
     var prefix = state.clientUri + ":";
@@ -2058,7 +2193,16 @@
     setLamp(g, isAlert ? "declined" : "done", isAlert ? "Alert" : null);
     hideWorking(g);
     var cell = g._cell;
-    cell.className = "cell";
+    var row = isAlert ? sentinelBoardRow(g) : null;
+    if (row){
+      /* the alert itself goes in the plan; the sentinel's own row points to it */
+      cell.className = "cell"; cell.innerHTML = "";
+      cell.appendChild(el("div","prose","⚠ Alert shown in the plan, under the Menu Designer."));
+      setSentinelBoardStatus(g, "declined", "Alert");
+      row.sent = false;
+      cell = row.cell;
+    }
+    cell.className = row ? "cell span alert-cell" : "cell";
     if (!keep) cell.innerHTML = "";
     var bold = g.sentinel ? boldOnlyProse(html) : null;
     if (bold) cell.appendChild(bold);
@@ -2070,6 +2214,7 @@
       cell.appendChild(wrap);
     }
     if (!text && !imgs.length) cell.appendChild(el("div","prose","(sent an HTML reply with no text)"));
+    if (row) cell.appendChild(row.actions);   /* kept last, after the alert text */
     logRow(g.title, (isAlert ? "⚠ " : "✓ ") + oneLine(text || "HTML reply"), isAlert ? "decline" : null);
   }
 
@@ -2111,9 +2256,107 @@
   }
 
   /* ---------- send a call (broadcast, or direct to one station) ---------- */
-  function sendCall(text, directStation){
+  /* ---------- feedback pause: move on by itself unless the user types ---------- */
+  /* At a round-robin pause the user has AUTO_CONTINUE_SECONDS to start typing
+     feedback; if they don't, the page says "continue" for them. Typing stops
+     the countdown -- then it waits for the feedback (or "continue"). */
+  var AUTO_CONTINUE_SECONDS = 10, autoTimer = null, continueBtn = $("continueBtn");
+  function cancelAutoContinue(){
+    if (autoTimer){ clearInterval(autoTimer); autoTimer = null; }
+  }
+  function startAutoContinue(){
+    cancelAutoContinue();
+    continueBtn.hidden = false;
+    var left = AUTO_CONTINUE_SECONDS;
+    var last = /That's everyone this round/.test(state.awaitingFeedback);
+    function show(){
+      setExpo((last ? "Finishing the round" : "Moving on to the next specialist") + " in " + left +
+              "s — start typing to give feedback instead", true);
+    }
+    show();
+    autoTimer = setInterval(function(){
+      left -= 1;
+      if (left > 0){ show(); return; }
+      cancelAutoContinue();
+      if (!state.running && state.awaitingFeedback) sendCall("continue", null, true);
+    }, 1000);
+  }
+  callInput.addEventListener("input", function(){
+    if (!autoTimer) return;
+    cancelAutoContinue();
+    setExpo("Waiting for your feedback — or press Continue", false);
+  });
+  continueBtn.addEventListener("click", function(){
+    if (state.running || !state.awaitingFeedback) return;
+    callInput.value = "";  /* any half-typed feedback is dropped */
+    sendCall("continue", null);
+  });
+
+  /* ---------- a sentinel's alert: the user decides ----------
+     The convener puts each sentinel alert to the user: send it to the Menu
+     Designer (which revises the menu) or override it. Nothing moves on by
+     itself while that's open. Typing an answer works too. */
+  var alertSendBtn = $("alertSendBtn"), alertOverrideBtn = $("alertOverrideBtn");
+  /* Every open alert's row in the plan has its own Send / Override -- also
+     when it's the last one left after the others were decided. The buttons
+     by the input act on every open alert. */
+  function showAlertButtons(show){
+    var several = show && openAlertSentinels().length > 1;
+    alertSendBtn.hidden = alertOverrideBtn.hidden = !show;
+    alertSendBtn.textContent = several ? "Send all to Menu Designer" : "Send to Menu Designer";
+    alertOverrideBtn.textContent = several ? "Override all" : "Override";
+    guests.forEach(function(g){
+      if (g._board) g._board.actions.hidden = !(show && g._alertOpen);
+    });
+  }
+  function openAlertSentinels(){
+    return guests.filter(function(g){ return g.sentinel && g._alertOpen; });
+  }
+  /* the sentinels a convener phrase names: "the allergy and food recall alerts" */
+  function sentinelsNamed(phrase){
+    phrase = String(phrase || "").toLowerCase();
+    return guests.filter(function(g){ return g.sentinel && g.sentinel.kind && phrase.indexOf(g.sentinel.kind) >= 0; });
+  }
+  function answerAlert(text){
+    if (state.running || !state.awaitingAlert) return;
+    callInput.value = "";
+    sendCall(text, null);
+  }
+  /* the revised menu is checked afresh: "All clear" if nothing's flagged */
+  alertSendBtn.addEventListener("click", function(){ answerAlert("Send the alert to the Menu Designer"); });
+  alertOverrideBtn.addEventListener("click", function(){ answerAlert("Override the alert"); });
+  /* The convener's acknowledgement names the alerts it decided -- by button
+     or typed -- and those rows are labelled from it. */
+  function markAlertsSent(gs){
+    gs.forEach(function(g){
+      g._alerted = false;  /* the revised menu is checked afresh: "All clear" if nothing's flagged */
+      g._alertOpen = false;
+      setLamp(g, "fire", "Sent to Menu Designer");
+      setSentinelBoardStatus(g, "fire", "Sent to Menu Designer", "Sent to the Menu Designer to revise the menu.");
+      if (g._board) g._board.sent = true;
+    });
+  }
+  function markAlertsQueued(gs){
+    gs.forEach(function(g){
+      g._alertOpen = false;
+      setSentinelBoardStatus(g, "fire", "To Menu Designer",
+        "Goes to the Menu Designer once you’ve decided on the other alerts.");
+    });
+  }
+  function markAlertsOverridden(gs){
+    gs.forEach(function(g){
+      g._alertOpen = false;
+      setLamp(g, "done", "Overridden");
+      setSentinelBoardStatus(g, "overridden", "Overridden", "Overridden by you — the menu stays as it is.", "overridden");
+    });
+  }
+
+  function sendCall(text, directStation, auto){
     if (state.running) return;
     if (!state.opened){ showBanner("Not ready yet — give the invites a moment."); return; }
+    cancelAutoContinue();
+    continueBtn.hidden = true;
+    showAlertButtons(false);
     hideBanner();
     state.running = true; callBtn.disabled = true;
     state.lastRequest = text;
@@ -2123,10 +2366,19 @@
     var isGuest = !!directStation && guests.indexOf(directStation) !== -1;
     var addressed = directStation ? null : addressedStation(text);
     var wireText = text;
+    /* A reply to the convener's feedback pause continues the same round, so
+       the answers already given stay on the board. A private question
+       leaves the pause standing, like the convener does. */
+    var continuingRound = (!!state.awaitingFeedback || state.awaitingAlert) && !directStation && !addressed;
+    if (!directStation){ state.awaitingFeedback = ""; state.awaitingAlert = false; }
     if (!directStation){
-      STATIONS.forEach(function(s){ setLamp(s, "idle", "Idle"); s._produced = false; s._text = ""; hideWorking(s); });
-      guests.forEach(function(g){ setLamp(g, "idle", g.sentinel ? "Watching" : "Idle"); g._produced = false; g._alerted = false; });
-      logRow("You", (addressed ? "→ " + addressed.title + " (public): " : "") + "“" + text + "”", "you");
+      if (!continuingRound){
+        STATIONS.forEach(function(s){ setLamp(s, "idle", "Idle"); s._produced = false; s._text = ""; hideWorking(s); });
+        guests.forEach(function(g){ setLamp(g, "idle", g.sentinel ? "Watching" : "Idle"); g._produced = false; g._alerted = false; g._alertOpen = false; });
+        removeSentinelBoardRows();
+      }
+      if (auto) logRow("You", "(no feedback — moving on)", "you");
+      else logRow("You", (addressed ? "→ " + addressed.title + " (public): " : "") + "“" + text + "”", "you");
       setExpo(addressed ? addressed.title + " — asked by name" : "routing…", true);
     } else if (isGuest){
       logRow("You", "→ " + directStation.title + " (private): “" + text + "”", "you");
@@ -2167,13 +2419,31 @@
         STATIONS.forEach(function(s){ if (s._lamp && s._lamp.classList.contains("fire")) setLamp(s, s._produced ? "done" : "idle"); hideWorking(s); });
         guests.forEach(function(g){
           if (g._lamp && g._lamp.classList.contains("fire")) setLamp(g, g._produced ? "done" : "idle");
+          if (g.sentinel && !directStation && !g._alerted && g._board && g._board.sent){
+            /* the alert was sent to the Menu Designer and its revised menu passed */
+            g._board.sent = false;
+            setSentinelBoardStatus(g, "done", "Resolved", "The revised menu passed this check.", "resolved");
+          }
           if (g.sentinel && !directStation && !g._alerted){
             setLamp(g, "done", "All clear");
             g._cell.className = "cell"; g._cell.innerHTML = "";
             g._cell.appendChild(el("div","prose", g.sentinel.allClear));
           }
         });
-        setExpo(state.opened ? "ready — send a request" : "convener unreachable", false);
+        if (state.opened && state.awaitingAlert){
+          /* the box still holds the request just sent -- clear it, so what
+             the user types next is the answer */
+          if (!directStation) callInput.value = "";
+          showAlertButtons(true);
+          setExpo(openAlertSentinels().length > 1
+            ? "Sentinels flagged problems — decide on each in the plan, or on all at once"
+            : "A sentinel flagged a problem — send it to the Menu Designer, or override it", false);
+        } else if (state.opened && state.awaitingFeedback){
+          if (!directStation) callInput.value = "";
+          startAutoContinue();
+        } else {
+          setExpo(!state.opened ? "convener unreachable" : "ready — send a request", false);
+        }
         refreshKpis();
       });
   }
@@ -2227,6 +2497,27 @@
           renderStation(st, txt, html);
           logRow(st.title, (DECLINE_RE.test(txt) ? "↺ declined — returned to convener" : "✓ " + oneLine(txt)), DECLINE_RE.test(txt) ? "decline" : null);
           refreshKpis();
+        } else if (SENTINEL_DECISION_RE.test(txt)){
+          /* sentinel alerts, put to the user: the ones it names are the
+             ones still open (see showAlertButtons) */
+          state.awaitingAlert = true;
+          var asked = sentinelsNamed(SENTINEL_DECISION_RE.exec(txt)[1]);
+          guests.forEach(function(g){ if (g.sentinel) g._alertOpen = asked.indexOf(g) >= 0; });
+          logRow("Convener", stripMeta(txt).trim(), "ask");
+        } else if (ALERT_SENT_RE.test(txt) || ALERT_QUEUED_RE.test(txt) || ALERT_OVERRIDDEN_RE.test(txt)){
+          var m;
+          if ((m = ALERT_SENT_RE.exec(txt))) markAlertsSent(sentinelsNamed(m[1]));
+          else if ((m = ALERT_QUEUED_RE.exec(txt))) markAlertsQueued(sentinelsNamed(m[1]));
+          else markAlertsOverridden(sentinelsNamed(ALERT_OVERRIDDEN_RE.exec(txt)[1]));
+          logRow("Convener", oneLine(txt));
+        } else if (FEEDBACK_PAUSE_RE.test(txt)){
+          /* Round-robin pause: the convener is waiting for the user's
+             feedback on the answer just given (feedback -> that specialist
+             revises it; "continue" -> the next one goes). Shown in full (not
+             cut to one line) and kept on the status line once the round's
+             stream ends, so it's clear the next message is the reply. */
+          state.awaitingFeedback = stripMeta(txt).trim();
+          logRow("Convener", state.awaitingFeedback, "ask");
         } else {
           logRow("Convener", oneLine(txt));
         }
@@ -2249,6 +2540,16 @@
   }
 
   function stripMeta(s){ return String(s || "").replace(/\n\n\[Write approximately[\s\S]*$/i, "").trim(); }
+  /* convener.py's _pause_prompt_text, kept in sync by hand. */
+  var FEEDBACK_PAUSE_RE = /^Any feedback on the .+'s answer\? I'll ask them to revise it\./;
+  /* convener.py's _alert_prompt_text, kept in sync by hand. */
+  var SENTINEL_DECISION_RE = /^Send (the .+?) to the Menu Designer to revise the menu, or override/;
+  /* ...and _decide_for_user_reply_to_alert's acknowledgements, each naming
+     the alerts it's about ("the allergy alert") */
+  var ALERT_SENT_RE = /^Sending (the .+?) to the Menu Designer to revise the menu\./;
+  var ALERT_QUEUED_RE = /^OK, (the .+?) will go to the Menu Designer\./;
+  var ALERT_OVERRIDDEN_RE = /^OK, overriding (the .+?)(?: -- the menu stays as it is)?\./;
+
   function oneLine(s){ s = stripMeta(s).replace(/\s+/g," ").trim(); return s.length > 90 ? s.slice(0,89) + "…" : s; }
 
   function showBanner(msg){ banner.textContent = msg; banner.classList.add("show"); }
@@ -2323,6 +2624,10 @@
   $("saveEvents").addEventListener("click", saveEvents);
   $("newWeek").addEventListener("click", function(){
     if (state.running) return;
+    cancelAutoContinue(); state.awaitingFeedback = ""; continueBtn.hidden = true;
+    state.awaitingAlert = false; showAlertButtons(false);
+    guests.forEach(function(g){ g._alertOpen = false; });
+    state.menuPictures = [];
     state.convId = (crypto && crypto.randomUUID) ? crypto.randomUUID() : ("conv-" + Date.now());
     state.opened = false;
     logRoll.innerHTML = "";
