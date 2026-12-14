@@ -2264,6 +2264,19 @@
   function cancelAutoContinue(){
     if (autoTimer){ clearInterval(autoTimer); autoTimer = null; }
   }
+  /* The question about the menu waits for an answer: the other specialists
+     all build on the menu, so the page never moves on from it by itself. */
+  var CALL_PLACEHOLDER = callInput.placeholder;
+  function askAboutMenu(){
+    cancelAutoContinue();
+    continueBtn.hidden = false;
+    continueBtn.textContent = "No changes — continue";
+    callInput.placeholder = "What would you like to change?";
+    setExpo((/^What would/.test(state.awaitingFeedback) ? "What would you like to change? Type it"
+                                                      : "Would you like to make any changes to this menu? Type them") +
+            ", or press “No changes — continue”", false);
+    callInput.focus();
+  }
   function startAutoContinue(){
     cancelAutoContinue();
     continueBtn.hidden = false;
@@ -2343,9 +2356,16 @@
         "Goes to the Menu Designer once you’ve decided on the other alerts.");
     });
   }
+  /* A sentinel doesn't raise what the user overrode again, so from then on
+     its silence means "nothing new", not "all clear". */
+  function quietNote(g){
+    return g._overrode ? "Nothing new to flag. Items you overrode earlier may still be on the menu and aren’t raised again."
+                       : g.sentinel.allClear;
+  }
   function markAlertsOverridden(gs){
     gs.forEach(function(g){
       g._alertOpen = false;
+      g._overrode = true;   /* it won't raise these items again: see quietNote */
       setLamp(g, "done", "Overridden");
       setSentinelBoardStatus(g, "overridden", "Overridden", "Overridden by you — the menu stays as it is.", "overridden");
     });
@@ -2356,6 +2376,8 @@
     if (!state.opened){ showBanner("Not ready yet — give the invites a moment."); return; }
     cancelAutoContinue();
     continueBtn.hidden = true;
+    continueBtn.textContent = "Continue";
+    callInput.placeholder = CALL_PLACEHOLDER;
     showAlertButtons(false);
     hideBanner();
     state.running = true; callBtn.disabled = true;
@@ -2422,12 +2444,13 @@
           if (g.sentinel && !directStation && !g._alerted && g._board && g._board.sent){
             /* the alert was sent to the Menu Designer and its revised menu passed */
             g._board.sent = false;
-            setSentinelBoardStatus(g, "done", "Resolved", "The revised menu passed this check.", "resolved");
+            setSentinelBoardStatus(g, "done", "Resolved",
+              g._overrode ? quietNote(g) : "The revised menu passed this check.", "resolved");
           }
           if (g.sentinel && !directStation && !g._alerted){
-            setLamp(g, "done", "All clear");
+            setLamp(g, "done", g._overrode ? "Nothing new" : "All clear");
             g._cell.className = "cell"; g._cell.innerHTML = "";
-            g._cell.appendChild(el("div","prose", g.sentinel.allClear));
+            g._cell.appendChild(el("div","prose", quietNote(g)));
           }
         });
         if (state.opened && state.awaitingAlert){
@@ -2440,7 +2463,8 @@
             : "A sentinel flagged a problem — send it to the Menu Designer, or override it", false);
         } else if (state.opened && state.awaitingFeedback){
           if (!directStation) callInput.value = "";
-          startAutoContinue();
+          if (MENU_QUESTION_RE.test(state.awaitingFeedback)) askAboutMenu();
+          else startAutoContinue();
         } else {
           setExpo(!state.opened ? "convener unreachable" : "ready — send a request", false);
         }
@@ -2510,7 +2534,7 @@
           else if ((m = ALERT_QUEUED_RE.exec(txt))) markAlertsQueued(sentinelsNamed(m[1]));
           else markAlertsOverridden(sentinelsNamed(ALERT_OVERRIDDEN_RE.exec(txt)[1]));
           logRow("Convener", oneLine(txt));
-        } else if (FEEDBACK_PAUSE_RE.test(txt)){
+        } else if (FEEDBACK_PAUSE_RE.test(txt) || MENU_QUESTION_RE.test(txt)){
           /* Round-robin pause: the convener is waiting for the user's
              feedback on the answer just given (feedback -> that specialist
              revises it; "continue" -> the next one goes). Shown in full (not
@@ -2542,6 +2566,9 @@
   function stripMeta(s){ return String(s || "").replace(/\n\n\[Write approximately[\s\S]*$/i, "").trim(); }
   /* convener.py's _pause_prompt_text, kept in sync by hand. */
   var FEEDBACK_PAUSE_RE = /^Any feedback on the .+'s answer\? I'll ask them to revise it\./;
+  /* ...and its question after the Menu Designer's answer, plus
+     _WHAT_TO_CHANGE_TEXT, the follow-up to a bare "yes". */
+  var MENU_QUESTION_RE = /^(Would you like to make any changes to this menu\?|What would you like to change\?)/;
   /* convener.py's _alert_prompt_text, kept in sync by hand. */
   var SENTINEL_DECISION_RE = /^Send (the .+?) to the Menu Designer to revise the menu, or override/;
   /* ...and _decide_for_user_reply_to_alert's acknowledgements, each naming
@@ -2625,8 +2652,9 @@
   $("newWeek").addEventListener("click", function(){
     if (state.running) return;
     cancelAutoContinue(); state.awaitingFeedback = ""; continueBtn.hidden = true;
+    continueBtn.textContent = "Continue"; callInput.placeholder = CALL_PLACEHOLDER;
     state.awaitingAlert = false; showAlertButtons(false);
-    guests.forEach(function(g){ g._alertOpen = false; });
+    guests.forEach(function(g){ g._alertOpen = false; g._overrode = false; });
     state.menuPictures = [];
     state.convId = (crypto && crypto.randomUUID) ? crypto.randomUUID() : ("conv-" + Date.now());
     state.opened = false;

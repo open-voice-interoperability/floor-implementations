@@ -622,7 +622,14 @@ def process_envelope(conv: ConversationState, in_envelope: dict, floor_manager_i
             queue.extend(reply_events)  # each reply re-enters the SAME table, at the tail
 
             if not trusted and conv.convener_speaker_uri:
-                courtesy_events = deliver_courtesy_copy_to_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress)
+                # Everyone has heard this utterance by now; tell the convener
+                # who asked for the floor because of it (decided next), so it
+                # can hold back a question of its own until they've spoken.
+                waiting = [_request_floor_subject(conv, e, resolve_sender_speaker_uri(in_envelope, e))
+                           for e in queue if e.get("eventType") == REQUEST_FLOOR]
+                courtesy_events = deliver_courtesy_copy_to_convener(
+                    conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress,
+                    pending_floor_requests=[c.speaker_uri for c in waiting if c is not None])
                 queue.extendleft(reversed(courtesy_events))
 
             finalize(event, sender_speaker_uri, via)
@@ -807,8 +814,8 @@ def delegate_to_convener(conv, event, sender_speaker_uri, floor_manager_identity
     return _call_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress)
 
 
-def deliver_courtesy_copy_to_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress=None):
-    return _call_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress)
+def deliver_courtesy_copy_to_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress=None, pending_floor_requests=()):
+    return _call_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress, pending_floor_requests)
 
 
 def _is_unchanged_approval(returned_event: dict, delegated_event: dict) -> bool:
@@ -824,7 +831,7 @@ def _is_unchanged_approval(returned_event: dict, delegated_event: dict) -> bool:
     return a == b or bool(a & b)
 
 
-def _call_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress=None):
+def _call_convener(conv, event, sender_speaker_uri, floor_manager_identity, deliver, timeout, on_progress=None, pending_floor_requests=()):
     convener = conv.convener
     if convener is None:
         return []
@@ -847,6 +854,7 @@ def _call_convener(conv, event, sender_speaker_uri, floor_manager_identity, deli
             "roundQuestion": conv.round_question,
             "roundRoutingMode": conv.round_routing_mode,
             "roundMaxWords": conv.round_max_words,
+            **({"pendingFloorRequests": list(pending_floor_requests)} if pending_floor_requests else {}),
         },
     }
     if on_progress:

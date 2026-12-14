@@ -849,6 +849,27 @@ class RequestFloorSubjectTests(unittest.TestCase):
         speakers = [e["parameters"]["dialogEvent"]["speakerUri"] for e in executed if e.get("eventType") == "utterance"]
         self.assertEqual(speakers, ["tag:sentinel"])
 
+    def test_convener_is_told_who_asked_for_the_floor_because_of_an_answer(self):
+        # so it can hold back its own question to the user until they've spoken
+        self.conv.add_conversant("tag:convener", "http://localhost:8199/")
+        self.conv.convener_speaker_uri = "tag:convener"
+        self.conv.get_conversant("tag:market").floor_granted = True
+        told = []
+
+        def deliver(target_url, sent_envelope, timeout):
+            sent = sent_envelope["openFloor"]["events"][0]
+            if target_url == "http://localhost:8199/" and sent["eventType"] == "utterance":
+                told.append(sent["parameters"].get("pendingFloorRequests"))
+            if target_url == "http://localhost:8307/" and sent["eventType"] == "utterance" and "pesto" in str(sent):
+                return [{"eventType": "requestFloor", "to": {"speakerUri": "tag:sentinel"}}]
+            return []
+
+        for text in ("Monday: pesto pasta", "Monday: soup"):
+            self.conv.get_conversant("tag:market").floor_granted = True
+            router.process_envelope(self.conv, envelope("tag:market", [utterance_event(text, "tag:market")]),
+                                    FLOOR_MANAGER_IDENTITY, deliver)
+        self.assertEqual(told, [["tag:sentinel"], None])
+
     def test_request_then_utterance_in_one_reply_gets_the_utterance_through(self):
         # The sentinel pattern: an agent without the floor replies with
         # [requestFloor, utterance]; the grant lands before the utterance is
