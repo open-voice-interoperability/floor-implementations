@@ -2271,9 +2271,9 @@
     cancelAutoContinue();
     continueBtn.hidden = false;
     continueBtn.textContent = "No changes — continue";
-    callInput.placeholder = "What would you like to change?";
-    setExpo((/^What would/.test(state.awaitingFeedback) ? "What would you like to change? Type it"
-                                                      : "Would you like to make any changes to this menu? Type them") +
+    var said = /^OK\./.test(state.awaitingFeedback);   // they answered "yes"
+    callInput.placeholder = said ? "Tell me what to change" : "Do you want to change anything?";
+    setExpo((said ? "Tell me what to change" : "Do you want to change anything? Type it") +
             ", or press “No changes — continue”", false);
     callInput.focus();
   }
@@ -2568,7 +2568,7 @@
   var FEEDBACK_PAUSE_RE = /^Any feedback on the .+'s answer\? I'll ask them to revise it\./;
   /* ...and its question after the Menu Designer's answer, plus
      _WHAT_TO_CHANGE_TEXT, the follow-up to a bare "yes". */
-  var MENU_QUESTION_RE = /^(Would you like to make any changes to this menu\?|What would you like to change\?)/;
+  var MENU_QUESTION_RE = /^(Do you want to change anything\?|OK\. Tell me what to change\.)/;
   /* convener.py's _alert_prompt_text, kept in sync by hand. */
   var SENTINEL_DECISION_RE = /^Send (the .+?) to the Menu Designer to revise the menu, or override/;
   /* ...and _decide_for_user_reply_to_alert's acknowledgements, each naming
