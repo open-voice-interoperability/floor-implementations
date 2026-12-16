@@ -74,14 +74,51 @@ Optional environment variables:
 - `DEBUG` (default `false`)
 - `CORS_ALLOW_ORIGINS` (default `*`, comma-separated list supported)
 - `GATEWAY_TARGET_ALLOWLIST` (optional comma-separated URL prefixes)
-- `AGENT_ACCESS_KEYS` (optional) access keys for agents that require one, such as Verity:
-  comma-separated `urlPrefix=key` pairs, for example
-  `https://secondassistant.pythonanywhere.com/verity/=<key>`. The gateway sends a key
-  (as `Authorization: Bearer <key>`) only to URLs that start with its prefix. The
-  CLI harness uses the same setting.
+- `AGENT_ACCESS_KEYS` (optional) access keys for agents that require one, such as
+  Verity; see [Access keys for agents](#access-keys-for-agents)
 
 The gateway also reads these settings from `web-floor/.env` (git-ignored), one
 `NAME=value` per line, when they are not already set in the environment.
+
+## Access keys for agents
+Some agents, such as Verity, answer utterances only when the caller sends an
+access key. The gateway holds those keys, so users of the web pages never see
+them or need their own.
+
+Set `AGENT_ACCESS_KEYS` to comma-separated `urlPrefix=key` pairs:
+
+```
+AGENT_ACCESS_KEYS=https://secondassistant.pythonanywhere.com/verity/=<key>,http://localhost:8768/verity/=<key>
+```
+
+- The gateway sends a key, as `Authorization: Bearer <key>`, only to agent URLs
+  that start with its prefix. Other agents never receive it.
+- The key goes in the HTTP request's headers, not in the Open Floor envelope.
+  Envelopes stay exactly as the protocol defines them, so the key never shows up
+  in conversation logs or in envelopes forwarded to other agents. To call such an
+  agent from your own code, see the curl and Python examples in the Verity README.
+- When several prefixes match, the longest one wins.
+- Prefixes are compared without regard to upper and lower case.
+- Give each address you use for an agent its own pair. `localhost` and
+  `127.0.0.1` count as different addresses.
+- No spaces or quotes around the pairs.
+
+The key comes from the agent's owner. For Verity, it's the part after `webfloor:`
+in Verity's `VERITY_ACCESS_KEYS` setting; see the Verity README in
+implementation-examples.
+
+**Locally:** put the line in `web-floor/.env` and restart the gateway. The CLI
+harness (`ofp_test.py`) reads the same file, so its direct calls to an agent
+send the key too.
+
+**On Vercel:** add `AGENT_ACCESS_KEYS` under Settings → Environment Variables,
+with Production ticked and only the public HTTPS URLs. Then redeploy: Vercel
+applies new variables only to new deployments.
+
+**If an agent stops answering:** a `401` with "Access key required" means the
+gateway didn't send a valid key for that URL. Check that the prefix matches the
+URL you invited (including the trailing slash), that the key is complete, and,
+on Vercel, that you redeployed.
 
 ## Deploy on Vercel
 Deploy this folder as its own Vercel project with Root Directory set to `implementations/web-floor`.
@@ -100,7 +137,7 @@ Current Vercel routing behavior:
 Recommended environment variables:
 - `CORS_ALLOW_ORIGINS` set to your deployed web-floor origin, or `*` for broad access
 - `GATEWAY_TARGET_ALLOWLIST` set to the public agent URL prefixes you want this proxy to reach
-- `AGENT_ACCESS_KEYS` with the keys for agents that require one (the same line as in your local `.env`, public URLs only)
+- `AGENT_ACCESS_KEYS` with the keys for agents that require one (public URLs only; see [Access keys for agents](#access-keys-for-agents))
 
 Important notes for Vercel:
 - `localhost` agents in `public/app.js` will not work from a deployed Vercel project
