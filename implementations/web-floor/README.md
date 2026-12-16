@@ -93,6 +93,10 @@ AGENT_ACCESS_KEYS=https://secondassistant.pythonanywhere.com/verity/=<key>,http:
 
 - The gateway sends a key, as `Authorization: Bearer <key>`, only to agent URLs
   that start with its prefix. Other agents never receive it.
+- The key goes in the HTTP request's headers, not in the Open Floor envelope.
+  Envelopes stay exactly as the protocol defines them, so the key never shows up
+  in conversation logs or in envelopes forwarded to other agents. To call such an
+  agent from your own code, see the curl and Python examples in the Verity README.
 - When several prefixes match, the longest one wins.
 - Prefixes are compared without regard to upper and lower case.
 - Give each address you use for an agent its own pair. `localhost` and
