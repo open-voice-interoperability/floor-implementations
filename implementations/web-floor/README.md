@@ -74,6 +74,14 @@ Optional environment variables:
 - `DEBUG` (default `false`)
 - `CORS_ALLOW_ORIGINS` (default `*`, comma-separated list supported)
 - `GATEWAY_TARGET_ALLOWLIST` (optional comma-separated URL prefixes)
+- `AGENT_ACCESS_KEYS` (optional) access keys for agents that require one, such as Verity:
+  comma-separated `urlPrefix=key` pairs, for example
+  `https://secondassistant.pythonanywhere.com/verity/=<key>`. The gateway sends a key
+  (as `Authorization: Bearer <key>`) only to URLs that start with its prefix. The
+  CLI harness uses the same setting.
+
+The gateway also reads these settings from `web-floor/.env` (git-ignored), one
+`NAME=value` per line, when they are not already set in the environment.
 
 ## Deploy on Vercel
 Deploy this folder as its own Vercel project with Root Directory set to `implementations/web-floor`.
@@ -92,6 +100,7 @@ Current Vercel routing behavior:
 Recommended environment variables:
 - `CORS_ALLOW_ORIGINS` set to your deployed web-floor origin, or `*` for broad access
 - `GATEWAY_TARGET_ALLOWLIST` set to the public agent URL prefixes you want this proxy to reach
+- `AGENT_ACCESS_KEYS` with the keys for agents that require one (the same line as in your local `.env`, public URLs only)
 
 Important notes for Vercel:
 - `localhost` agents in `public/app.js` will not work from a deployed Vercel project
