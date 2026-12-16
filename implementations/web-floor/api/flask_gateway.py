@@ -56,6 +56,56 @@ CORS_ORIGINS = _parse_csv_env(os.environ.get("CORS_ALLOW_ORIGINS", "*")) or ["*"
 # Optional allowlist of upstream URL prefixes the proxy may forward to (SSRF guard).
 TARGET_ALLOWLIST = _parse_csv_env(os.environ.get("GATEWAY_TARGET_ALLOWLIST", ""))
 
+
+
+def _load_local_env_file() -> None:
+    # Read KEY=VALUE lines from web-floor/.env (git-ignored) for settings that
+    # are not already in the environment. On Vercel, set them in the project's
+    # environment variables instead.
+    env_path = BASE_DIR.parent / ".env"
+    if not env_path.is_file():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        os.environ.setdefault(name.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_local_env_file()
+
+
+def _parse_agent_access_keys(value: str) -> list[tuple[str, str]]:
+    # AGENT_ACCESS_KEYS holds "urlPrefix=key" pairs separated by commas, e.g.
+    #   https://secondassistant.pythonanywhere.com/verity/=abc123,http://localhost:8768/verity/=abc123
+    # Longest prefixes first, so the most specific one wins.
+    pairs = []
+    for item in _parse_csv_env(value):
+        prefix, sep, key = item.rpartition("=")
+        if sep and prefix.strip() and key.strip():
+            pairs.append((prefix.strip().lower(), key.strip()))
+    return sorted(pairs, key=lambda pair: len(pair[0]), reverse=True)
+
+
+AGENT_ACCESS_KEYS = _parse_agent_access_keys(os.environ.get("AGENT_ACCESS_KEYS", ""))
+
+
+def _outbound_headers(target_url: str, accept: str) -> dict:
+    # Headers for a request to an agent. An access key is added only for the
+    # agent whose URL it was configured for, never for any other agent.
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": accept,
+        "User-Agent": "web-floor-flask-gateway/0.1",
+    }
+    lowered = target_url.lower()
+    for prefix, key in AGENT_ACCESS_KEYS:
+        if lowered.startswith(prefix):
+            headers["Authorization"] = f"Bearer {key}"
+            break
+    return headers
+
 # Absolute ceiling for any single proxied request.
 MAX_PROXY_TIMEOUT_SECONDS = 240.0
 # Floor applied to utterance requests, which can fan out across many agents.
@@ -171,11 +221,7 @@ def proxy_send():
         target_url,
         data=outbound_body,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": "web-floor-flask-gateway/0.1",
-        },
+        headers=_outbound_headers(target_url, "application/json"),
     )
 
     try:
@@ -267,11 +313,7 @@ def proxy_stream():
         target_url,
         data=outbound_body,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/x-ndjson",
-            "User-Agent": "web-floor-flask-gateway/0.1",
-        },
+        headers=_outbound_headers(target_url, "application/x-ndjson"),
     )
 
     def relay():
@@ -325,11 +367,7 @@ def _deliver_via_http(target_url: str, envelope: dict, timeout: float) -> list:
         target_url,
         data=outbound_body,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": "web-floor-flask-gateway/0.1",
-        },
+        headers=_outbound_headers(target_url, "application/json"),
     )
     with urlopen(outbound, timeout=timeout) as response:
         raw_text = response.read().decode("utf-8", errors="replace")

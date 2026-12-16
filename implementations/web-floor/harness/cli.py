@@ -148,6 +148,28 @@ def build_payload(event_type: str, target_url: str, utterance: str, client_uri: 
     return payload
 
 
+def load_agent_access_keys() -> list[tuple[str, str]]:
+    """The gateway's AGENT_ACCESS_KEYS setting ("urlPrefix=key" pairs), read from
+    the environment or from web-floor/.env, longest prefix first."""
+    import os
+    value = os.environ.get("AGENT_ACCESS_KEYS", "")
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not value and env_path.is_file():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            name, _, rest = line.strip().partition("=")
+            if name.strip() == "AGENT_ACCESS_KEYS":
+                value = rest.strip().strip('"').strip("'")
+    pairs = []
+    for item in value.split(","):
+        prefix, sep, key = item.strip().rpartition("=")
+        if sep and prefix.strip() and key.strip():
+            pairs.append((prefix.strip().lower(), key.strip()))
+    return sorted(pairs, key=lambda pair: len(pair[0]), reverse=True)
+
+
+AGENT_ACCESS_KEYS = load_agent_access_keys()
+
+
 def http_post_json(url: str, body: dict[str, Any], timeout_ms: int) -> tuple[int, str, Any, str]:
     request_body = json.dumps(body).encode("utf-8")
     req = Request(
@@ -160,6 +182,11 @@ def http_post_json(url: str, body: dict[str, Any], timeout_ms: int) -> tuple[int
             "User-Agent": "web-floor-cli-harness/0.1",
         },
     )
+    # Send an access key only to the agent it was configured for.
+    for prefix, key in AGENT_ACCESS_KEYS:
+        if url.lower().startswith(prefix):
+            req.add_header("Authorization", f"Bearer {key}")
+            break
 
     timeout = max(0.1, timeout_ms / 1000.0)
 
